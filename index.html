@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inventory Tracker (SQL)</title>
+  <style>
+    * { box-sizing: border-box; font-family: Arial, sans-serif; }
+    body { margin: 0; background: #f4f6f9; color: #1f2937; }
+    .container { max-width: 1050px; margin: 30px auto; padding: 0 16px; }
+    h1 { margin: 0 0 6px; }
+    .sub { color: #6b7280; margin: 0 0 20px; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .card { background: #fff; padding: 16px; border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); }
+    .card .label { font-size: 12px; color: #6b7280; text-transform: uppercase; }
+    .card .val { font-size: 24px; font-weight: bold; margin-top: 6px; }
+    .panel { background: #fff; padding: 18px; border-radius: 10px; box-shadow: 0 1px 4px rgba(0,0,0,0.08); margin-bottom: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px; }
+    input, button { padding: 10px 12px; border-radius: 7px; border: 1px solid #d1d5db; font-size: 14px; }
+    button { cursor: pointer; border: none; background: #2563eb; color: #fff; font-weight: 600; }
+    button.secondary { background: #4b5563; }
+    button.danger { background: #dc2626; padding: 6px 10px; font-size: 12px; }
+    button.edit { background: #059669; padding: 6px 10px; font-size: 12px; margin-right: 6px; }
+    .toolbar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; align-items: center; }
+    table { width: 100%; border-collapse: collapse; background: #fff; }
+    th, td { padding: 10px; border-bottom: 1px solid #e5e7eb; text-align: left; font-size: 14px; }
+    .badge-low { background: #fee2e2; color: #991b1b; padding: 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    .badge-ok { background: #dcfce7; color: #166534; padding: 3px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+    #msg { margin-top: 10px; font-size: 14px; color: #059669; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Inventory Tracker (SQL)</h1>
+    <p class="sub">CodTech Internship — Flask + SQLite Stock Management</p>
+
+    <div class="cards">
+      <div class="card"><div class="label">Total Items</div><div class="val" id="totalItems">0</div></div>
+      <div class="card"><div class="label">Total Units</div><div class="val" id="totalUnits">0</div></div>
+      <div class="card"><div class="label">Low Stock Alerts</div><div class="val" id="lowStockCount">0</div></div>
+      <div class="card"><div class="label">Inventory Value</div><div class="val" id="totalValue">₹0</div></div>
+    </div>
+
+    <div class="panel">
+      <h3 id="formTitle" style="margin-top:0;">Add / Update Item</h3>
+      <form id="itemForm" class="grid">
+        <input type="hidden" id="editId" />
+        <input id="name" placeholder="Item Name *" required />
+        <input id="sku" placeholder="SKU Code *" required />
+        <input id="category" placeholder="Category (e.g. Electronics)" />
+        <input id="quantity" type="number" min="0" placeholder="Quantity *" required />
+        <input id="min_stock" type="number" min="0" value="5" placeholder="Min Stock" />
+        <input id="unit_price" type="number" step="0.01" min="0" value="0" placeholder="Unit Price" />
+        <button type="submit" id="saveBtn">Save Item</button>
+        <button type="button" class="secondary" id="cancelBtn" style="display:none;">Cancel</button>
+      </form>
+      <div id="msg"></div>
+    </div>
+
+    <div class="panel">
+      <div class="toolbar">
+        <input id="searchInput" placeholder="Search name, SKU, category..." style="flex:1; min-width:220px;" />
+        <label><input type="checkbox" id="lowStockOnly" /> Low stock only</label>
+        <button type="button" class="secondary" id="refreshBtn">Refresh</button>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Name</th><th>SKU</th><th>Category</th><th>Qty</th><th>Min</th><th>Price</th><th>Status</th><th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="itemsBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const API = "/api/items";
+    const form = document.getElementById("itemForm");
+    const msg = document.getElementById("msg");
+
+    function showMsg(text, isErr = false) {
+      msg.style.color = isErr ? "#dc2626" : "#059669";
+      msg.textContent = text;
+    }
+
+    async function loadItems() {
+      const search = encodeURIComponent(document.getElementById("searchInput").value.trim());
+      const lowOnly = document.getElementById("lowStockOnly").checked;
+      const res = await fetch(`${API}?search=${search}&low_stock=${lowOnly}`);
+      const data = await res.json();
+
+      document.getElementById("totalItems").textContent = data.summary.total_items;
+      document.getElementById("totalUnits").textContent = data.summary.total_units;
+      document.getElementById("lowStockCount").textContent = data.summary.low_stock_count;
+      document.getElementById("totalValue").textContent = `₹${data.summary.total_value}`;
+
+      const tbody = document.getElementById("itemsBody");
+      tbody.innerHTML = "";
+      if (!data.items.length) {
+        tbody.innerHTML = `<tr><td colspan="8">No items found.</td></tr>`;
+        return;
+      }
+
+      for (const item of data.items) {
+        const isLow = item.quantity <= item.min_stock;
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${item.name}</td>
+          <td>${item.sku}</td>
+          <td>${item.category}</td>
+          <td>${item.quantity}</td>
+          <td>${item.min_stock}</td>
+          <td>₹${Number(item.unit_price).toFixed(2)}</td>
+          <td><span class="${isLow ? "badge-low" : "badge-ok"}">${isLow ? "Low Stock" : "In Stock"}</span></td>
+          <td>
+            <button class="edit" onclick='startEdit(${JSON.stringify(item)})'>Edit</button>
+            <button class="danger" onclick="deleteItem(${item.id})">Delete</button>
+          </td>
+        `;
+        tbody.appendChild(tr);
+      }
+    }
+
+    function startEdit(item) {
+      document.getElementById("editId").value = item.id;
+      document.getElementById("name").value = item.name;
+      document.getElementById("sku").value = item.sku;
+      document.getElementById("category").value = item.category;
+      document.getElementById("quantity").value = item.quantity;
+      document.getElementById("min_stock").value = item.min_stock;
+      document.getElementById("unit_price").value = item.unit_price;
+      document.getElementById("formTitle").textContent = `Edit Item #${item.id}`;
+      document.getElementById("saveBtn").textContent = "Update Item";
+      document.getElementById("cancelBtn").style.display = "inline-block";
+    }
+
+    function resetForm() {
+      form.reset();
+      document.getElementById("editId").value = "";
+      document.getElementById("formTitle").textContent = "Add / Update Item";
+      document.getElementById("saveBtn").textContent = "Save Item";
+      document.getElementById("cancelBtn").style.display = "none";
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const id = document.getElementById("editId").value;
+      const payload = {
+        name: document.getElementById("name").value.trim(),
+        sku: document.getElementById("sku").value.trim(),
+        category: document.getElementById("category").value.trim() || "General",
+        quantity: Number(document.getElementById("quantity").value),
+        min_stock: Number(document.getElementById("min_stock").value),
+        unit_price: Number(document.getElementById("unit_price").value),
+      };
+
+      const res = await fetch(id ? `${API}/${id}` : API, {
+        method: id ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showMsg(data.error || "Failed to save item.", true);
+        return;
+      }
+      showMsg(id ? "Item updated!" : "Item added!");
+      resetForm();
+      loadItems();
+    });
+
+    async function deleteItem(id) {
+      const res = await fetch(`${API}/${id}`, { method: "DELETE" });
+      if (res.ok) {
+        showMsg("Item deleted.");
+        loadItems();
+      }
+    }
+
+    document.getElementById("cancelBtn").addEventListener("click", resetForm);
+    document.getElementById("searchInput").addEventListener("input", loadItems);
+    document.getElementById("lowStockOnly").addEventListener("change", loadItems);
+    document.getElementById("refreshBtn").addEventListener("click", loadItems);
+
+    loadItems();
+  </script>
+</body>
+</html>
